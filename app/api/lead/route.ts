@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import type { NextRequest } from "next/server";
+import { after, type NextRequest } from "next/server";
 import { CONSENT_CHANNELS, CONSENT_SOURCE, CONSENT_VERSION, PREFERRED_TIMES, PRIVACY_VERSION } from "@/lib/consent";
 import { consentRows, signLeadId, utcStamp } from "@/lib/leadBackend";
+import { metaCapiEnabled, sendMetaLead, validEventId } from "@/lib/metaCapi";
 
 // ── יעד הלידים: Google Sheet בדרייב של FLY + מייל התראה, דרך Apps Script Web App ──
 // הקוד של הסקריפט: google-apps-script/Code.gs. כתובת ה-/exec של הפריסה (הרשאה: Anyone).
@@ -52,6 +53,8 @@ type Payload = {
   lastUtmSource?: string;
   lastUtmMedium?: string;
   lastUtmCampaign?: string;
+  metaEventId?: string; // מזהה אירוע משותף לפיקסל ולשרת (מניעת כפילות)
+  adConsent?: boolean; // הסכמה לעוגיות שיווק/מדידה בבאנר — תנאי לשליחה למטא
   company?: string; // honeypot — אמור להישאר ריק
 };
 
@@ -265,6 +268,16 @@ export async function POST(request: NextRequest) {
   }
 
   lastSeen.set(ip, Date.now());
+
+  // Meta Conversions API — רק בהסכמה לעוגיות שיווק, ללא פרטי הטופס. רץ אחרי התשובה.
+  const metaEventId = validEventId(data.metaEventId);
+  if (metaCapiEnabled && data.adConsent === true && metaEventId) {
+    const cookieHeader = request.headers.get("cookie");
+    after(async () => {
+      const meta = await sendMetaLead({ eventId: metaEventId, ip, userAgent, cookieHeader, pageUrl: page, fbclid });
+      if (!meta.ok) console.warn("[lead] stored, but Meta CAPI event not sent", meta);
+    });
+  }
 
   // הליד כבר שמור — המייל הוא תוספת. כשל נרשם בלוג בלבד.
   const mail = await sendLeadEmail(sheetFields);

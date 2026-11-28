@@ -110,7 +110,7 @@ export function getAttribution(): Stored {
   };
 }
 
-type LeadDetail = { value?: number; currency?: string };
+type LeadDetail = { value?: number; currency?: string; eventId?: string };
 
 /**
  * אירוע המרה. נקרא רק אחרי ששרת ה-lead אישר קליטה — כדי שספירת ההמרות
@@ -128,7 +128,13 @@ export function trackLead(detail: LeadDetail = {}): void {
 
   try {
     // Meta — אירוע Lead סטנדרטי. שם התוכן ניטרלי (אין רמז למצב בריאותי).
-    w.fbq?.("track", "Lead", { content_name: "consult_form", ...money });
+    // eventID זהה לזה שנשלח מהשרת (Conversions API) — מטא סופרת פעם אחת.
+    w.fbq?.(
+      "track",
+      "Lead",
+      { content_name: "consult_form", ...money },
+      detail.eventId ? { eventID: detail.eventId } : undefined,
+    );
   } catch {
     // הפיקסל לא נטען (אין הסכמה / חסימה) — לא קריטי
   }
@@ -143,5 +149,14 @@ export function trackLead(detail: LeadDetail = {}): void {
     });
   } catch {
     // אין dataLayer
+  }
+}
+
+/** מזהה אירוע אקראי, משותף לפיקסל בדפדפן ולשליחה מהשרת. */
+export function newEventId(): string {
+  try {
+    return crypto.randomUUID();
+  } catch {
+    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
   }
 }

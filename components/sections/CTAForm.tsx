@@ -11,7 +11,8 @@ import {
   PREFERRED_TIMES,
   TITLE_KEEP_TOGETHER,
 } from "@/lib/consent";
-import { getAttribution, trackLead } from "@/lib/tracking";
+import { getAttribution, newEventId, trackLead } from "@/lib/tracking";
+import { readConsent } from "@/lib/cookieConsent";
 import { Chapter, Container, FocusCircle, Reveal } from "../ui";
 
 const PHONE_RE = /^0\d{1,2}-?\d{7}$/;
@@ -160,6 +161,7 @@ export default function CTAForm({ flow = false }: { flow?: boolean } = {}) {
     }
 
     setSubmitting(true);
+    const metaEventId = newEventId();
     try {
       const res = await fetch("/api/lead", {
         method: "POST",
@@ -171,6 +173,8 @@ export default function CTAForm({ flow = false }: { flow?: boolean } = {}) {
           preferredTime,
           marketingConsent: marketing === true,
           company, // honeypot
+          metaEventId,
+          adConsent: readConsent()?.marketing === true,
           ...getAttribution(),
         }),
       });
@@ -183,7 +187,7 @@ export default function CTAForm({ flow = false }: { flow?: boolean } = {}) {
       };
 
       if (res.ok && body.ok) {
-        trackLead(); // אירוע המרה — רק אחרי שהשרת אישר שהליד נשמר
+        trackLead({ eventId: metaEventId }); // אירוע המרה — רק אחרי שהשרת אישר שהליד נשמר
         setSubmitted(true);
         // חלון המגזין: רק אחרי שהבקשה נשמרה, ורק אם התיבה לא סומנה.
         if (!marketing && body.leadId && body.consentToken) {
