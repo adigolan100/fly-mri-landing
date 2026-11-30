@@ -15,13 +15,19 @@
  *  - action=consent: הסכמה מחלון המגזין — מעדכן את שורת הליד לפי מזהה הליד.
  *  - תואם לאחור: ליד בלי השדות החדשים נשמר כמו קודם.
  *
+ * גרסה 4 (2026-11-30) — לידים מטופס המטא (app/api/meta-lead):
+ *  - שבע עמודות חדשות בסוף לשונית הלידים: מקור ליד, מזהה ליד מטא, קמפיין, קבוצת מודעות,
+ *    מודעה, פלטפורמה, גיל. העמודות הקיימות לא זזות.
+ *  - כפילות: ליד עם meta_lead_id שכבר קיים בגיליון לא נכתב שוב (מחזיר duplicate:true).
+ *  - "גרסאות נוסח": שורת v2 / טופס מטא (אותו נוסח בדיוק כמו v2 / טופס).
+ *
  * הגדרות (Project Settings → Script Properties):
  *   SPREADSHEET_ID — נוצר אוטומטית בהרצת setup().
  *   LEAD_SECRET   — חובה. נוצר אוטומטית בהרצת setup() (מודפס ב-Execution log).
  *                   אותו ערך בדיוק צריך להיות SHEETS_SECRET באתר (.env.local / Vercel).
  */
 
-const SCRIPT_VERSION = 3;
+const SCRIPT_VERSION = 4;
 
 // שם הגיליון שנוצר בדרייב בהרצת setup(). ה-ID שלו נשמר ב-Script Property בשם SPREADSHEET_ID.
 const SPREADSHEET_NAME = 'FLY MRI — לידים מהאתר';
@@ -90,6 +96,14 @@ const COLUMNS = [
   // ── 28.11.2026 (מסמכי עורך הדין v2) ──
   ['מועד נוח לשיחה', 'preferred_time'],
   ['גרסת מדיניות פרטיות', 'privacy_version'],
+  // ── גרסה 4 (30.11.2026) — טופס המטא ──
+  ['מקור ליד', 'lead_source'],
+  ['מזהה ליד מטא', 'meta_lead_id'],
+  ['קמפיין', 'meta_campaign'],
+  ['קבוצת מודעות', 'meta_adset'],
+  ['מודעה', 'meta_ad'],
+  ['פלטפורמה', 'meta_platform'],
+  ['גיל', 'age'],
 ];
 
 // יומן ההסכמות — שורה לכל הסכמה (טופס או חלון). לא מעדכנים ולא מוחקים שורות כאן.
@@ -134,6 +148,9 @@ const VERSIONS = [
     '[כפתור] כן, עדכנו אותי',
     '[קישור] לא תודה',
   ].join('\n')],
+  // v2 בטופס המטא (2026-11-30) — אותו נוסח תיבה בדיוק כמו v2 / טופס.
+  ['v2', 'טופס מטא',
+    'עדכנו אותי בחידושים בתחום הלונג\'יביטי, הארכת החיים והרפואה המונעת, רק כשיש משהו שבאמת שווה לדעת. נשלח בדוא"ל, ב-SMS ובוואטסאפ, יחד עם עדכונים ומבצעים שלנו. אפשר כמובן להסיר בכל עת.'],
   // v4 (2026-11-28, ערב) — נוסח עורך הדין המעודכן לסעיף 5.1.
   ['v4', 'טופס',
     'אני רוצה לקבל מ-Fly MRI עדכונים על חידושים באריכות ימים וברפואה מונעת, כשיש משהו שבאמת שווה לדעת, וגם מידע על השירות. אפשר להסיר בכל עת.'],
@@ -180,12 +197,19 @@ function addLead_(p) {
   }
   const sheet = getSheet_();
   const cols = columnIndex_(sheet, COLUMNS);
+
+  // ליד מטופס המטא שכבר נשמר (Meta שולחת לפעמים את אותו ליד שוב) — לא כותבים שוב.
+  if (p.meta_lead_id && metaLeadExists_(sheet, cols, String(p.meta_lead_id))) {
+    return { ok: true, v: SCRIPT_VERSION, duplicate: true };
+  }
+
   const received = receivedNow_();
   const row = new Array(cols._width).fill('');
   COLUMNS.forEach(function (c) {
     if (!c[1]) return;
+    // מזהה ליד מטא נשמר כטקסט — מספר ארוך היה מאבד ספרות.
     row[cols[c[1]] - 1] = c[1] === '_received' ? received
-      : c[1] === 'consent_at_utc' ? textCell_(p[c[1]]) : safeCell_(p[c[1]]);
+      : c[1] === 'consent_at_utc' || c[1] === 'meta_lead_id' ? textCell_(p[c[1]]) : safeCell_(p[c[1]]);
   });
   sheet.appendRow(row);
 
@@ -200,6 +224,13 @@ function addLead_(p) {
     }
   }
   return { ok: true, v: SCRIPT_VERSION };
+}
+
+function metaLeadExists_(sheet, cols, metaLeadId) {
+  const last = sheet.getLastRow();
+  if (last < 2) return false;
+  const ids = sheet.getRange(2, cols.meta_lead_id, last - 1, 1).getDisplayValues();
+  return ids.some(function (r) { return String(r[0]) === metaLeadId; });
 }
 
 /** "כן, שלחו לי" בחלון המגזין: מעדכן את שורת הליד ומוסיף שורה ליומן. */
@@ -371,6 +402,18 @@ function setup() {
 
   console.log('SHEET_URL=' + ss.getUrl());
   console.log('LEAD_SECRET=' + secret);
+}
+
+/** בדיקה ידנית: ליד מטא פיקטיבי — הרצה ראשונה מוסיפה שורה, שנייה מחזירה duplicate:true. */
+function testMetaLead() {
+  const secret = PropertiesService.getScriptProperties().getProperty('LEAD_SECRET');
+  const p = {
+    token: secret, name: 'ליד בדיקה מטא', phone: '0501234567', email: 'test@example.com',
+    marketing_consent: 'לא', page: 'טופס מטא test', lead_source: 'טופס מטא',
+    meta_lead_id: '999000111222333444', meta_platform: 'פייסבוק', lead_id: 'meta-999000111222333444',
+  };
+  console.log(doPost({ parameter: p }).getContent());
+  console.log(doPost({ parameter: p }).getContent());
 }
 
 /** בדיקה ידנית מתוך עורך Apps Script: בחר testLead ← Run. מוסיף שורת "ליד בדיקה". */
