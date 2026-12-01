@@ -13,7 +13,7 @@ process.env.SHEETS_SECRET = "sheet-secret";
 process.env.RESEND_API_KEY = "resend-key";
 
 const { GET, POST } = await import("../route");
-const { mapLead, verifySignature, extractLeadRefs, normalizeIsraeliPhone, normalizeKey } = await import("@/lib/metaLead");
+const { mapLead, verifySignature, extractLeadRefs, normalizeIsraeliPhone, normalizeKey, metaConsentVersion } = await import("@/lib/metaLead");
 
 const sign = (body: string, secret = SECRET) => "sha256=" + createHmac("sha256", secret).update(body).digest("hex");
 
@@ -49,7 +49,7 @@ const graphLead = (over: Record<string, unknown> = {}) => ({
     { name: "age", values: ["45"] },
     { name: "preferred_time", values: ["בוקר"] },
   ],
-  custom_disclaimer_responses: [{ checkbox_key: "marketing_consent", is_checked: "1" }],
+  custom_disclaimer_responses: [{ checkbox_key: "עדכנו_אותי_..._נשלח_בדוא\"ל,_ב-SMS_ובוואטסאפ,_...", is_checked: "1" }],
   ad_id: "777",
   ad_name: "מודעה א",
   adset_name: "קבוצה א",
@@ -358,6 +358,46 @@ describe("mapLead — real Hebrew form shape", () => {
     expect(sheetFields()).toMatchObject({ name: "דנה בדיקה", phone: "0521112233", marketing_consent: "כן", age: "40–65" });
     expect(logs.join("\n")).not.toContain("no phone");
     expect(logs.join("\n")).not.toContain("dana@example.com");
+  });
+});
+
+// טופס v3 במטא: "בהודעות טקסט" במקום "ב-SMS".
+const CONSENT_KEY_V5 = CONSENT_KEY.replace("ב-SMS", "בהודעות_טקסט");
+
+describe("consent version per lead (from the checkbox text, not the form)", () => {
+  const ref = { leadgenId: "1871857877338178", formId: "1693496295484806", adId: "", pageId: "1258901810646043" };
+  const version = (key: string, checked: unknown = "1") =>
+    mapLead(realLead([{ checkbox_key: key, is_checked: checked }]) as never, ref).consent_version;
+  it("v2-shaped key (ב-SMS) → v2", () => {
+    expect(CONSENT_KEY).toContain("SMS");
+    expect(version(CONSENT_KEY)).toBe("v2");
+    expect(metaConsentVersion("..._ב-sms_...")).toBe("v2");
+  });
+  it("new key (בהודעות_טקסט) → v5", () => {
+    expect(version(CONSENT_KEY_V5)).toBe("v5");
+    expect(metaConsentVersion("עדכנו אותי ... בהודעות טקסט ...")).toBe("v5");
+  });
+  it("same form_id, different text → different version (not keyed on form_id)", () => {
+    expect(version(CONSENT_KEY)).toBe("v2");
+    expect(version(CONSENT_KEY_V5)).toBe("v5");
+  });
+  it("unknown text → \"unknown\" + a warning, consent itself still recorded", () => {
+    const f = mapLead(realLead([{ checkbox_key: "עדכנו_אותי_בנוסח_אחר_לגמרי", is_checked: "1" }]) as never, ref);
+    expect(f.consent_version).toBe("unknown");
+    expect(f.marketing_consent).toBe("כן");
+    expect(logs.join("\n")).toContain("unknown consent text version");
+    expect(metaConsentVersion(undefined)).toBe("unknown");
+  });
+  it("unchecked / missing → empty version, no warning", () => {
+    expect(version(CONSENT_KEY_V5, "0")).toBe("");
+    expect(version(CONSENT_KEY, "0")).toBe("");
+    expect(mapLead(realLead() as never, ref).consent_version).toBe("");
+    expect(logs.join("\n")).not.toContain("unknown consent text version");
+  });
+  it("v5 lead stored end-to-end with consent_version v5", async () => {
+    graphResponse = () => Response.json(realLead([{ checkbox_key: CONSENT_KEY_V5, is_checked: "1" }]));
+    expect((await POST(post(webhook(["1871857877338178"])))).status).toBe(200);
+    expect(sheetFields()).toMatchObject({ marketing_consent: "כן", consent_version: "v5", consent_source: "טופס מטא" });
   });
 });
 
