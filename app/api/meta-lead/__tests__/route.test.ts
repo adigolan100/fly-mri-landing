@@ -13,7 +13,7 @@ process.env.SHEETS_SECRET = "sheet-secret";
 process.env.RESEND_API_KEY = "resend-key";
 
 const { GET, POST } = await import("../route");
-const { mapLead, verifySignature, extractLeadRefs, normalizeIsraeliPhone } = await import("@/lib/metaLead");
+const { mapLead, verifySignature, extractLeadRefs, normalizeIsraeliPhone, normalizeKey } = await import("@/lib/metaLead");
 
 const sign = (body: string, secret = SECRET) => "sha256=" + createHmac("sha256", secret).update(body).digest("hex");
 
@@ -195,7 +195,10 @@ describe("mapLead", () => {
   it.each([
     ["not checked", [{ checkbox_key: "marketing_consent", is_checked: "0" }]],
     ["missing", undefined],
-    ["other checkbox", [{ checkbox_key: "something_else", is_checked: "1" }]],
+    ["two other checkboxes, none is the consent one", [
+      { checkbox_key: "something_else", is_checked: "1" },
+      { checkbox_key: "another", is_checked: "1" },
+    ]],
     ["truthy but not explicit", [{ checkbox_key: "marketing_consent", is_checked: "yes" }]],
   ])("consent %s → no consent recorded", (_, resp) => {
     const f = mapLead(graphLead({ custom_disclaimer_responses: resp }) as never, ref);
@@ -234,6 +237,127 @@ describe("mapLead", () => {
     expect(f.name).toBe("");
     expect(f.email).toBe("");
     expect(f.consent_at).toMatch(/^\d{4}-/);
+  });
+});
+
+// המבנה האמיתי מליד ניסיון (Lead Ads Testing Tool, ליד 1871857877338178, טופס v2 בעברית) — ערכים מדומים.
+const CONSENT_KEY =
+  "עדכנו_אותי_בחידושים_בתחום_הלונג'יביטי,_הארכת_החיים_והרפואה_המונעת,_רק_כשיש_משהו_שבאמת_שווה_לדעת._נשלח_בדוא\"ל,_ב-SMS_ובוואטסאפ,_יחד_עם_עדכונים_ומבצעים_שלנו._אפשר_כמובן_להסיר_בכל_עת.";
+const realLead = (consent?: unknown) => ({
+  id: "1871857877338178",
+  created_time: "2026-12-01T09:30:00+0000",
+  field_data: [
+    { name: "שם_מלא", values: ["דנה בדיקה"] },
+    { name: "מספר_טלפון", values: ["+972521112233"] },
+    { name: 'דוא"ל', values: ["dana@example.com"] },
+    { name: "גיל", values: ["40–65"] },
+  ],
+  ...(consent === undefined ? {} : { custom_disclaimer_responses: consent }),
+  form_id: "1693496295484806",
+  is_organic: true,
+  // אין platform / ad / campaign בלידים מכלי הבדיקה
+});
+
+describe("mapLead — real Hebrew form shape", () => {
+  const ref = { leadgenId: "1871857877338178", formId: "1693496295484806", adId: "", pageId: "1258901810646043" };
+  it("maps Hebrew keys; consent from custom_disclaimer_responses (is_checked \"1\")", () => {
+    const f = mapLead(realLead([{ checkbox_key: CONSENT_KEY, is_checked: "1" }]) as never, ref);
+    expect(f).toMatchObject({
+      name: "דנה בדיקה",
+      phone: "0521112233",
+      email: "dana@example.com",
+      age: "40–65",
+      marketing_consent: "כן",
+      consent_source: "טופס מטא",
+      consent_version: "v2",
+      consent_channels: "email, sms, whatsapp",
+      consent_at_utc: "2026-12-01 09:30:00 UTC",
+      meta_lead_id: "1871857877338178",
+      page: "טופס מטא 1693496295484806",
+      meta_platform: "",
+      meta_campaign: "",
+      meta_ad: "",
+      meta_adset: "",
+      preferred_time: "",
+    });
+  });
+  it.each([
+    ["unchecked", [{ checkbox_key: CONSENT_KEY, is_checked: "0" }]],
+    ["empty is_checked", [{ checkbox_key: CONSENT_KEY, is_checked: "" }]],
+    ["no is_checked", [{ checkbox_key: CONSENT_KEY }]],
+    ["empty list", []],
+    ["missing", undefined],
+  ])("consent %s → stores \"לא\" and no consent log fields", (_, consent) => {
+    const f = mapLead(realLead(consent) as never, ref);
+    expect(f.marketing_consent).toBe("לא");
+    expect(f.consent_source).toBe("");
+    expect(f.consent_version).toBe("");
+    expect(f.consent_at_utc).toBe("");
+    expect(f.consent_channels).toBe("");
+    expect(f.name).toBe("דנה בדיקה"); // שאר השדות לא נפגעים
+  });
+  it('is_checked "true" / true count as consent', () => {
+    for (const v of ["true", true]) {
+      expect(mapLead(realLead([{ checkbox_key: CONSENT_KEY, is_checked: v }]) as never, ref).marketing_consent).toBe("כן");
+    }
+  });
+  it("finds the consent box by its prefix even next to another checkbox, and if the wording changes", () => {
+    const f = mapLead(
+      realLead([
+        { checkbox_key: "תנאי_שימוש", is_checked: "0" },
+        { checkbox_key: "עדכנו_אותי_בנוסח_חדש_לגמרי", is_checked: "1" },
+      ]) as never,
+      ref,
+    );
+    expect(f.marketing_consent).toBe("כן");
+  });
+  it("English standard keys still work as a fallback (form locale changed)", () => {
+    const f = mapLead(
+      realLead() as never,
+      ref,
+    );
+    expect(f.name).toBe("דנה בדיקה");
+    const en = mapLead(
+      { ...realLead(), field_data: [
+        { name: "full_name", values: ["Dana Test"] },
+        { name: "phone_number", values: ["+972521112233"] },
+        { name: "email", values: ["dana@example.com"] },
+      ] } as never,
+      ref,
+    );
+    expect(en).toMatchObject({ name: "Dana Test", phone: "0521112233", email: "dana@example.com", age: "" });
+  });
+  it("key match ignores spaces vs underscores and the quote style in דוא\"ל", () => {
+    const f = mapLead(
+      { ...realLead(), field_data: [
+        { name: " שם מלא ", values: ["דנה"] },
+        { name: "מספר טלפון", values: ["0521112233"] },
+        { name: "דוא״ל", values: ["d@x.co"] }, // גרשיים עבריים
+      ] } as never,
+      ref,
+    );
+    expect(f).toMatchObject({ name: "דנה", phone: "0521112233", email: "d@x.co" });
+    expect(normalizeKey('דוא"ל')).toBe(normalizeKey("דואל"));
+    expect(normalizeKey("שם_מלא")).toBe(normalizeKey("שם מלא"));
+  });
+  it("test-tool dummy values are stored as-is (not lost)", () => {
+    const f = mapLead(
+      { ...realLead(), field_data: [
+        { name: "מספר_טלפון", values: ["<test lead: dummy data for מספר_טלפון>"] },
+        { name: "גיל", values: ["<test lead: dummy data for גיל>"] },
+      ] } as never,
+      ref,
+    );
+    expect(f.phone).toBe("<test lead: dummy data for מספר_טלפון>");
+    expect(f.age).toBe("<test lead: dummy data for גיל>");
+  });
+  it("POST end-to-end with the real shape → stored with name/phone/consent", async () => {
+    graphResponse = () => Response.json(realLead([{ checkbox_key: CONSENT_KEY, is_checked: "1" }]));
+    const res = await POST(post(webhook(["1871857877338178"])));
+    expect(res.status).toBe(200);
+    expect(sheetFields()).toMatchObject({ name: "דנה בדיקה", phone: "0521112233", marketing_consent: "כן", age: "40–65" });
+    expect(logs.join("\n")).not.toContain("no phone");
+    expect(logs.join("\n")).not.toContain("dana@example.com");
   });
 });
 

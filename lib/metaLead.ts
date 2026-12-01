@@ -8,18 +8,28 @@ import { utcStamp } from "@/lib/leadBackend";
 export const GRAPH_VERSION = "v23.0";
 
 // ── שמות המפתחות בטופס המטא ──
-// ⚠️ זמני: המפתחות המדויקים יאומתו מליד ניסיון (Lead Ads Testing Tool) ויעודכנו כאן.
-// שדות מובנים של מטא — אלה השמות הסטנדרטיים שלהם.
-export const FIELD_FULL_NAME = "full_name";
-export const FIELD_FIRST_NAME = "first_name"; // גיבוי, אם הטופס מבקש שם פרטי+משפחה
-export const FIELD_LAST_NAME = "last_name";
-export const FIELD_PHONE = "phone_number";
-export const FIELD_EMAIL = "email";
-// שאלות מותאמות — המפתח נקבע ביצירת הטופס. לעדכן אחרי ליד הניסיון.
-export const FIELD_AGE = "age";
-export const FIELD_PREFERRED_TIME = "preferred_time";
-// תיבת ההסכמה לדיוור (custom disclaimer) — checkbox_key שנקבע בטופס. לעדכן אחרי ליד הניסיון.
-export const CONSENT_CHECKBOX_KEY = "marketing_consent";
+// אומת מליד אמיתי (Lead Ads Testing Tool, 1.12.2026): הטופס בעברית, ולכן המפתחות בעברית.
+// לכל שדה — קודם המפתח העברי, ואחריו המפתחות הסטנדרטיים באנגלית (למקרה שהשפה של הטופס תשתנה).
+// ההשוואה מנורמלת (ראו normalizeKey): בלי רווחים/קווים תחתונים/מרכאות, כך ש-דוא"ל = דואל = דוא״ל.
+export const FIELD_FULL_NAME = ["שם_מלא", "full_name"];
+export const FIELD_FIRST_NAME = ["שם_פרטי", "first_name"]; // גיבוי, אם הטופס מבקש שם פרטי+משפחה
+export const FIELD_LAST_NAME = ["שם_משפחה", "last_name"];
+export const FIELD_PHONE = ["מספר_טלפון", "phone_number"];
+export const FIELD_EMAIL = ['דוא"ל', "email"];
+export const FIELD_AGE = ["גיל", "age"];
+// אין בטופס הנוכחי שאלת "זמן מועדף" — העמודה בגיליון קיימת, ותישאר ריקה.
+export const FIELD_PREFERRED_TIME = ["זמן_מועדף", "preferred_time"];
+// תיבת ההסכמה לדיוור: ה-checkbox_key של מטא הוא כל משפט ההסכמה (משתנה אם הנוסח משתנה),
+// ולכן מזהים לפי תחילתו. אם בטופס יש תיבה אחת בלבד — היא תיבת ההסכמה.
+export const CONSENT_CHECKBOX_PREFIX = "עדכנו_אותי";
+
+/** מנרמל מפתח להשוואה: NFC, אותיות קטנות, בלי רווחים, קווים תחתונים, מקפים ומרכאות/גרשיים. */
+export function normalizeKey(key: string): string {
+  return key
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/[\s_\-"'\u05F3\u05F4\u2018\u2019\u201C\u201D`]/g, "");
+}
 
 /** מקור הליד בגיליון ובמייל. */
 export const META_SOURCE_LABEL = "מטופס מטא";
@@ -119,10 +129,17 @@ export async function fetchLead(leadgenId: string, pageToken: string, appSecret:
 
 // ── מיפוי לשדות הגיליון ──
 
-function fieldValue(lead: GraphLead, key: string): string {
-  const f = lead.field_data?.find((x) => x?.name === key);
-  const v = Array.isArray(f?.values) ? f.values[0] : undefined;
-  return typeof v === "string" || typeof v === "number" ? String(v).trim() : "";
+/** הערך הראשון של השדה — לפי סדר המפתחות האפשריים; מפתח שלא נמצא או ריק → המפתח הבא. */
+function fieldValue(lead: GraphLead, keys: string[]): string {
+  const data = Array.isArray(lead.field_data) ? lead.field_data : [];
+  for (const key of keys) {
+    const want = normalizeKey(key);
+    const f = data.find((x) => typeof x?.name === "string" && normalizeKey(x.name) === want);
+    const v = Array.isArray(f?.values) ? f.values[0] : undefined;
+    const out = typeof v === "string" || typeof v === "number" ? String(v).trim() : "";
+    if (out) return out;
+  }
+  return "";
 }
 
 /** +972-50-123-4567 / 972501234567 → 0501234567. מספר שלא זוהה נשמר כמו שהוא. */
@@ -133,10 +150,20 @@ export function normalizeIsraeliPhone(raw: string): string {
   return raw.trim();
 }
 
-/** הסכמה רק מסימון מפורש של התיבה. כל ערך אחר (חסר, "0", false) = אין הסכמה. */
+/**
+ * הסכמה רק מסימון מפורש של התיבה (is_checked = "1" / "true" / true / 1). כל ערך אחר או חסר = אין הסכמה.
+ * התיבה: זו שה-checkbox_key שלה מתחיל ב"עדכנו_אותי"; אם אין כזו ויש בטופס תיבה אחת בלבד — היא.
+ */
 export function consentChecked(lead: GraphLead): boolean {
-  const r = lead.custom_disclaimer_responses?.find((x) => x?.checkbox_key === CONSENT_CHECKBOX_KEY);
-  return r?.is_checked === "1" || r?.is_checked === true || r?.is_checked === 1;
+  const all = Array.isArray(lead.custom_disclaimer_responses)
+    ? lead.custom_disclaimer_responses.filter((x) => x && typeof x === "object")
+    : [];
+  const prefix = normalizeKey(CONSENT_CHECKBOX_PREFIX);
+  const r =
+    all.find((x) => typeof x.checkbox_key === "string" && normalizeKey(x.checkbox_key).startsWith(prefix)) ??
+    (all.length === 1 ? all[0] : undefined);
+  const v = r?.is_checked;
+  return v === true || v === 1 || (typeof v === "string" && ["1", "true"].includes(v.trim().toLowerCase()));
 }
 
 const PLATFORMS: Record<string, string> = { fb: "פייסבוק", facebook: "פייסבוק", ig: "אינסטגרם", instagram: "אינסטגרם" };
