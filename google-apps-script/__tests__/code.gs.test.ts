@@ -65,11 +65,11 @@ function load() {
 
 const col = (rows: string[][], header: string) => rows[0].indexOf(header);
 
-describe("Code.gs v4 (simulated)", () => {
+describe("Code.gs v5 (simulated)", () => {
   it("meta lead: new columns at the end, id stored as text, duplicate not written twice", () => {
     const { post, sheets } = load();
     const p = { name: "x", phone: "0501234567", lead_source: "טופס מטא", meta_lead_id: "1234567890123456789", age: "45" };
-    expect(post(p)).toMatchObject({ ok: true, v: 4 });
+    expect(post(p)).toMatchObject({ ok: true, v: 5 });
     expect(post(p)).toMatchObject({ ok: true, duplicate: true });
     const rows = sheets[0].rows;
     expect(rows).toHaveLength(2); // כותרת + ליד אחד
@@ -101,5 +101,16 @@ describe("Code.gs v4 (simulated)", () => {
     post({ name: "x", meta_lead_id: "6", consent_source: "טופס מטא", lead_id: "meta-6" });
     const versions = sheets.find((s) => s.getName() === "גרסאות נוסח")!.rows;
     expect(versions.find((r) => r[0] === "v2" && r[1] === "טופס מטא")![2]).toBe(FORM_CONSENT_TEXT);
+  });
+  it("v5 / טופס מטא equals META_CONSENT_TEXTS.v5; v2 / טופס מטא unchanged; v3 not reused for Meta", async () => {
+    const { META_CONSENT_TEXTS, FORM_CONSENT_TEXT } = await import("@/lib/consent");
+    const { sheets, post } = load();
+    post({ name: "x", meta_lead_id: "7", consent_source: "טופס מטא", lead_id: "meta-7" });
+    const versions = sheets.find((s) => s.getName() === "גרסאות נוסח")!.rows;
+    const metaRows = versions.filter((r) => r[1] === "טופס מטא");
+    expect(metaRows.map((r) => r[0]).sort()).toEqual(["v2", "v5"]);
+    expect(metaRows.find((r) => r[0] === "v5")![2]).toBe(META_CONSENT_TEXTS.v5);
+    expect(metaRows.find((r) => r[0] === "v2")![2]).toBe(FORM_CONSENT_TEXT);
+    expect(META_CONSENT_TEXTS.v5).toBe(FORM_CONSENT_TEXT.replace("ב-SMS", "בהודעות טקסט"));
   });
 });

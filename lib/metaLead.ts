@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { CONSENT_CHANNELS, CONSENT_SOURCE, CONSENT_VERSION, PRIVACY_VERSION } from "@/lib/consent";
+import { CONSENT_CHANNELS, CONSENT_SOURCE, PRIVACY_VERSION } from "@/lib/consent";
 import { utcStamp } from "@/lib/leadBackend";
 
 // לידים מטופס המטא (Instant Form) — קוד צד-שרת בלבד, משמש את app/api/meta-lead.
@@ -150,20 +150,41 @@ export function normalizeIsraeliPhone(raw: string): string {
   return raw.trim();
 }
 
-/**
- * הסכמה רק מסימון מפורש של התיבה (is_checked = "1" / "true" / true / 1). כל ערך אחר או חסר = אין הסכמה.
- * התיבה: זו שה-checkbox_key שלה מתחיל ב"עדכנו_אותי"; אם אין כזו ויש בטופס תיבה אחת בלבד — היא.
- */
-export function consentChecked(lead: GraphLead): boolean {
+type DisclaimerResponse = NonNullable<GraphLead["custom_disclaimer_responses"]>[number];
+
+/** תיבת ההסכמה: זו שה-checkbox_key שלה מתחיל ב"עדכנו_אותי"; אם אין כזו ויש בטופס תיבה אחת בלבד — היא. */
+function consentBox(lead: GraphLead): DisclaimerResponse | undefined {
   const all = Array.isArray(lead.custom_disclaimer_responses)
     ? lead.custom_disclaimer_responses.filter((x) => x && typeof x === "object")
     : [];
   const prefix = normalizeKey(CONSENT_CHECKBOX_PREFIX);
-  const r =
+  return (
     all.find((x) => typeof x.checkbox_key === "string" && normalizeKey(x.checkbox_key).startsWith(prefix)) ??
-    (all.length === 1 ? all[0] : undefined);
-  const v = r?.is_checked;
+    (all.length === 1 ? all[0] : undefined)
+  );
+}
+
+/** הסכמה רק מסימון מפורש של התיבה (is_checked = "1" / "true" / true / 1). כל ערך אחר או חסר = אין הסכמה. */
+export function consentChecked(lead: GraphLead): boolean {
+  const v = consentBox(lead)?.is_checked;
   return v === true || v === 1 || (typeof v === "string" && ["1", "true"].includes(v.trim().toLowerCase()));
+}
+
+/** גרסה שנרשמת כשנוסח התיבה לא מזוהה. לעולם לא מנחשים גרסה. */
+export const UNKNOWN_CONSENT_VERSION = "unknown";
+
+/**
+ * גרסת נוסח ההסכמה לפי הנוסח עצמו (ה-checkbox_key = משפט ההסכמה, עם קווים תחתונים במקום רווחים).
+ * לא לפי מזהה הטופס. הנוסחים המלאים: lib/consent.ts → META_CONSENT_TEXTS.
+ *  - "בהודעות טקסט" → v5 (טופס v3 במטא)
+ *  - "sms" (כל רישיות) → v2
+ *  - אחרת → "unknown"
+ */
+export function metaConsentVersion(checkboxKey: unknown): string {
+  const k = typeof checkboxKey === "string" ? normalizeKey(checkboxKey) : "";
+  if (k.includes(normalizeKey("בהודעות טקסט"))) return "v5";
+  if (k.includes("sms")) return "v2";
+  return UNKNOWN_CONSENT_VERSION;
 }
 
 const PLATFORMS: Record<string, string> = { fb: "פייסבוק", facebook: "פייסבוק", ig: "אינסטגרם", instagram: "אינסטגרם" };
@@ -175,6 +196,12 @@ export function mapLead(lead: GraphLead, ref: LeadRef, now = new Date()): Record
     fieldValue(lead, FIELD_FULL_NAME) ||
     [fieldValue(lead, FIELD_FIRST_NAME), fieldValue(lead, FIELD_LAST_NAME)].filter(Boolean).join(" ");
   const consent = consentChecked(lead);
+  const consentVersion = consent ? metaConsentVersion(consentBox(lead)?.checkbox_key) : "";
+  if (consentVersion === UNKNOWN_CONSENT_VERSION) {
+    // נוסח שלא מוכר — ההסכמה נשמרת, אבל הגרסה "unknown". נוסח ההסכמה אינו מידע אישי.
+    const key = String(consentBox(lead)?.checkbox_key ?? "").slice(0, 80);
+    console.warn(`[meta-lead ${ref.leadgenId}] unknown consent text version — recorded as "unknown" (key starts: ${key})`);
+  }
   const created = lead.created_time ? new Date(lead.created_time) : now;
   const createdAt = isNaN(created.getTime()) ? now : created;
   const platformRaw = String(lead.platform ?? "").toLowerCase();
@@ -207,7 +234,7 @@ export function mapLead(lead: GraphLead, ref: LeadRef, now = new Date()): Record
     consent_source: consent ? CONSENT_SOURCE.meta : "",
     // מועד ההסכמה = מועד שליחת הטופס במטא.
     consent_at_utc: consent ? utcStamp(createdAt) : "",
-    consent_version: consent ? CONSENT_VERSION : "",
+    consent_version: consentVersion,
     consent_channels: consent ? CONSENT_CHANNELS : "",
     lead_id: `meta-${ref.leadgenId}`,
     consent_at: createdAt.toISOString(),
