@@ -15,7 +15,7 @@ export const PRIVACY_VERSION = "v2";
 /** הערוצים שעליהם ניתנת ההסכמה (נרשם ביומן ההסכמות). */
 export const CONSENT_CHANNELS = "email, sms, whatsapp";
 /** ערכי "מקור ההסכמה" בגיליון. */
-export const CONSENT_SOURCE = { form: "טופס", popup: "חלון" } as const;
+export const CONSENT_SOURCE = { form: "טופס", popup: "חלון", meta: "טופס מטא" } as const;
 
 /** תיבת הסימון בטופס הפנייה (לא מסומנת מראש, לא חובה). */
 export const FORM_CONSENT_TEXT = `עדכנו אותי בחידושים בתחום הלונג'יביטי, הארכת החיים והרפואה המונעת, רק כשיש משהו שבאמת שווה לדעת. נשלח בדוא"ל, ב-SMS ובוואטסאפ, יחד עם עדכונים ומבצעים שלנו. אפשר כמובן להסיר בכל עת.`;

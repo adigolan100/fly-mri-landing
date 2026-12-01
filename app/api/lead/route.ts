@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { after, type NextRequest } from "next/server";
 import { CONSENT_CHANNELS, CONSENT_SOURCE, CONSENT_VERSION, PREFERRED_TIMES, PRIVACY_VERSION } from "@/lib/consent";
-import { consentRows, signLeadId, utcStamp } from "@/lib/leadBackend";
+import { signLeadId, utcStamp } from "@/lib/leadBackend";
+import { sendLeadEmail } from "@/lib/leadEmail";
 import { metaCapiEnabled, sendMetaLead, validEventId } from "@/lib/metaCapi";
 
 // ── יעד הלידים: Google Sheet בדרייב של FLY + מייל התראה, דרך Apps Script Web App ──
@@ -10,16 +11,8 @@ import { metaCapiEnabled, sendMetaLead, validEventId } from "@/lib/metaCapi";
 const SHEETS_WEBAPP_URL = process.env.SHEETS_WEBAPP_URL ?? "";
 const SHEETS_SECRET = process.env.SHEETS_SECRET ?? "";
 
-// ── מייל התראה על כל ליד — Resend (דומיין שולח מאומת: updates.flymri.com) ──
-// נשלח מהשרת אחרי שהליד נשמר בגיליון. כשל במייל לא מכשיל את הליד.
-const RESEND_API_KEY = process.env.RESEND_API_KEY ?? "";
-const LEAD_NOTIFY_TO = (process.env.LEAD_NOTIFY_TO ?? "info@flymri.com")
-  .split(",")
-  .map((s) => s.trim())
-  .filter(Boolean);
-const LEAD_NOTIFY_FROM = process.env.LEAD_NOTIFY_FROM ?? "FLY MRI לידים <leads@updates.flymri.com>";
-const LEADS_SHEET_URL = process.env.LEADS_SHEET_URL ?? "";
 // מקור הליד בכותרת המייל — מבדיל בין האתר הראשי לדף הנחיתה.
+// (מייל ההתראה עצמו: lib/leadEmail.ts, משותף עם טופס המטא.)
 const SOURCE_LABEL = "מדף הנחיתה";
 
 const PHONE_RE = /^0\d{1,2}-?\d{7}$/;
@@ -87,68 +80,6 @@ async function sendToSheet(fields: Record<string, string>) {
     return { ok: true };
   } catch (e) {
     return { ok: false, error: `sheet fetch failed: ${(e as Error).message}` };
-  }
-}
-
-function esc(s: string): string {
-  return s.replace(/[&<>"']/g, (c) =>
-    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!,
-  );
-}
-
-async function sendLeadEmail(f: Record<string, string>, notStored = false) {
-  if (!RESEND_API_KEY) return { ok: false, skipped: true };
-  const intlPhone = f.phone.replace(/\D/g, "").replace(/^0/, "972");
-  const source =
-    [f.utm_source, f.utm_medium, f.utm_campaign].filter(Boolean).join(" / ") || "כניסה ישירה / לא ידוע";
-  const rows: [string, string][] = [
-    ["שם", esc(f.name)],
-    [
-      "טלפון",
-      `<a href="tel:${esc(f.phone)}">${esc(f.phone)}</a>` +
-        (intlPhone ? ` &nbsp;·&nbsp; <a href="https://wa.me/${intlPhone}">וואטסאפ</a>` : ""),
-    ],
-    ["מועד נוח לשיחה", esc(f.preferred_time || "—")],
-    ["אימייל", f.email ? `<a href="mailto:${esc(f.email)}">${esc(f.email)}</a>` : "—"],
-    ["מקור", esc(source)],
-    ...consentRows(f),
-    ["עמוד", esc(f.page || "—")],
-  ];
-  const html =
-    `<div dir="rtl" style="font-family:Arial,sans-serif;font-size:15px">` +
-    `<h2 style="margin:0 0 12px">ליד חדש ${SOURCE_LABEL}</h2>` +
-    (notStored
-      ? `<p style="margin:0 0 12px;color:#B3261E;font-weight:bold">⚠️ הליד לא נשמר בגיליון (תקלה בגוגל). יש להעתיק אותו ידנית.</p>`
-      : "") +
-    `<table style="border-collapse:collapse">` +
-    rows
-      .map(
-        ([k, v]) =>
-          `<tr><td style="padding:6px 12px;color:#666;white-space:nowrap">${k}</td>` +
-          `<td style="padding:6px 12px;font-weight:600">${v}</td></tr>`,
-      )
-      .join("") +
-    `</table>` +
-    (LEADS_SHEET_URL ? `<p style="margin-top:16px"><a href="${esc(LEADS_SHEET_URL)}">פתיחת גיליון הלידים</a></p>` : "") +
-    `</div>`;
-
-  try {
-    const res = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${RESEND_API_KEY}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        from: LEAD_NOTIFY_FROM,
-        to: LEAD_NOTIFY_TO,
-        reply_to: f.email || undefined,
-        subject: `${notStored ? "⚠️ לא נשמר בגיליון — " : ""}ליד חדש ${SOURCE_LABEL}: ${f.name}${f.phone ? ` · ${f.phone}` : ""}`,
-        html,
-      }),
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!res.ok) return { ok: false, error: `resend ${res.status}: ${(await res.text()).slice(0, 300)}` };
-    return { ok: true };
-  } catch (e) {
-    return { ok: false, error: `resend fetch failed: ${(e as Error).message}` };
   }
 }
 
@@ -258,7 +189,7 @@ export async function POST(request: NextRequest) {
     console.error("[lead] not stored", sheet);
     // שלא ילך לאיבוד: המייל נשלח בכל זאת, מסומן "לא נשמר בגיליון".
     if (!sheet.skipped) {
-      const mail = await sendLeadEmail(sheetFields, true);
+      const mail = await sendLeadEmail(sheetFields, { sourceLabel: SOURCE_LABEL, notStored: true });
       if (!mail.ok) console.error("[lead] NOT stored and email failed too", mail);
     }
     return Response.json(
@@ -280,7 +211,7 @@ export async function POST(request: NextRequest) {
   }
 
   // הליד כבר שמור — המייל הוא תוספת. כשל נרשם בלוג בלבד.
-  const mail = await sendLeadEmail(sheetFields);
+  const mail = await sendLeadEmail(sheetFields, { sourceLabel: SOURCE_LABEL });
   if (!mail.ok) console.warn("[lead] stored, but notification email not sent", mail);
 
   // מזהה הליד + אסימון חתום — מאפשרים לחלון המגזין לרשום הסכמה לליד הזה בלבד.
