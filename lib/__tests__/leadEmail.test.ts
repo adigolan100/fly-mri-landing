@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { consentRows } from "@/lib/leadBackend";
-import { leadEmailHtml } from "@/lib/leadEmail";
+import { leadEmailHtml, leadEmailSubject } from "@/lib/leadEmail";
 
 // עותק קפוא של בניית ה-HTML מ-app/api/lead/route.ts לפני ההעברה ל-lib/leadEmail.ts
 // (origin/main, 8190731). המייל של ליד מהאתר חייב לצאת זהה תו-לתו.
@@ -43,5 +43,19 @@ describe("lead email after the refactor", () => {
     expect(leadEmailHtml(site, { sourceLabel: SOURCE_LABEL, notStored: true })).toBe(oldHtml(site, true));
     const bare = { ...site, utm_source: "", utm_medium: "", utm_campaign: "", email: "", page: "", preferred_time: "" };
     expect(leadEmailHtml(bare, { sourceLabel: SOURCE_LABEL })).toBe(oldHtml(bare));
+  });
+});
+
+describe("lead that did not reach Fly Management", () => {
+  const warn = "הליד לא נכנס למערכת Fly Management. יש להזין אותו ידנית במערכת ולשלוח לו וואטסאפ ידנית.";
+  it("the email body carries the warning, and only when asked", () => {
+    expect(leadEmailHtml(site, { sourceLabel: SOURCE_LABEL, notInSystem: true })).toContain(warn);
+    expect(leadEmailHtml(site, { sourceLabel: SOURCE_LABEL })).not.toContain("לא נכנס למערכת");
+  });
+  it("the subject starts with the warning", () => {
+    expect(leadEmailSubject(site, { sourceLabel: SOURCE_LABEL, notInSystem: true })).toBe(
+      `⚠️ לא נכנס למערכת: ליד חדש ${SOURCE_LABEL}: ${site.name} · ${site.phone}`,
+    );
+    expect(leadEmailSubject(site, { sourceLabel: SOURCE_LABEL })).toBe(`ליד חדש ${SOURCE_LABEL}: ${site.name} · ${site.phone}`);
   });
 });

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { after, type NextRequest } from "next/server";
 import { CONSENT_CHANNELS, CONSENT_SOURCE, CONSENT_VERSION, PREFERRED_TIMES, PRIVACY_VERSION } from "@/lib/consent";
 import { signLeadId, utcStamp } from "@/lib/leadBackend";
+import { flyManagementEnabled, forwardLead } from "@/lib/flyManagement";
 import { sendLeadEmail } from "@/lib/leadEmail";
 import { metaCapiEnabled, sendMetaLead, validEventId } from "@/lib/metaCapi";
 
@@ -210,9 +211,30 @@ export async function POST(request: NextRequest) {
     });
   }
 
-  // הליד כבר שמור — המייל הוא תוספת. כשל נרשם בלוג בלבד.
-  const mail = await sendLeadEmail(sheetFields, { sourceLabel: SOURCE_LABEL });
-  if (!mail.ok) console.warn("[lead] stored, but notification email not sent", mail);
+  if (flyManagementEnabled()) {
+    // העברה למערכת Fly Management (היא שולחת את הוואטסאפ ללקוח), ואז המייל לצוות.
+    // רץ אחרי התשובה, כך שהמערכת לא מעכבת את הטופס. כשל ההעברה מסומן במייל.
+    after(async () => {
+      const fwd = await forwardLead({
+        origin: "landing",
+        externalId: leadId,
+        name,
+        phone,
+        email,
+        consent: marketingConsent,
+        consentVersion: marketingConsent ? CONSENT_VERSION : "",
+        campaign: utmCampaign || lastUtmCampaign,
+        leadAt: consentAt,
+      });
+      if (!fwd.ok) console.error("[lead] stored, but NOT forwarded to Fly Management", fwd);
+      const mail = await sendLeadEmail(sheetFields, { sourceLabel: SOURCE_LABEL, notInSystem: !fwd.ok });
+      if (!mail.ok) console.warn("[lead] stored, but notification email not sent", mail);
+    });
+  } else {
+    // הליד כבר שמור — המייל הוא תוספת. כשל נרשם בלוג בלבד.
+    const mail = await sendLeadEmail(sheetFields, { sourceLabel: SOURCE_LABEL });
+    if (!mail.ok) console.warn("[lead] stored, but notification email not sent", mail);
+  }
 
   // מזהה הליד + אסימון חתום — מאפשרים לחלון המגזין לרשום הסכמה לליד הזה בלבד.
   return Response.json({ ok: true, leadId, consentToken: signLeadId(leadId, SHEETS_SECRET) });

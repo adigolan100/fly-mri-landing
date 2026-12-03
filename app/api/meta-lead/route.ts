@@ -1,4 +1,5 @@
-import type { NextRequest } from "next/server";
+import { after, type NextRequest } from "next/server";
+import { flyManagementEnabled, forwardLead, type IntakeLead } from "@/lib/flyManagement";
 import { postToSheet } from "@/lib/leadBackend";
 import { sendLeadEmail } from "@/lib/leadEmail";
 import { META_SOURCE_LABEL, extractLeadRefs, fetchLead, mapLead, verifySignature, type LeadRef } from "@/lib/metaLead";
@@ -36,6 +37,21 @@ export function GET(request: NextRequest) {
 
 type Outcome = "stored" | "duplicate" | "failed";
 
+/** הליד כפי שהוא עובר למערכת Fly Management: מקור meta_form, והמזהה הוא מזהה הליד של מטא. */
+function intakeLead(fields: Record<string, string>, ref: LeadRef): IntakeLead {
+  return {
+    origin: "meta_form",
+    externalId: ref.leadgenId,
+    name: fields.name,
+    phone: fields.phone,
+    email: fields.email,
+    consent: fields.marketing_consent === "כן",
+    consentVersion: fields.consent_version,
+    campaign: fields.meta_campaign,
+    leadAt: fields.consent_at,
+  };
+}
+
 async function handleLead(ref: LeadRef): Promise<Outcome> {
   const { appSecret, pageToken, sheetUrl, sheetSecret } = env();
   const tag = `[meta-lead ${ref.leadgenId}]`;
@@ -54,13 +70,21 @@ async function handleLead(ref: LeadRef): Promise<Outcome> {
     console.error(`${tag} not stored: ${sheet.error}`);
     return "failed";
   }
+  const forward = flyManagementEnabled();
   if (sheet.body.duplicate === true) {
     console.info(`${tag} duplicate — already in sheet`);
+    // ייתכן שההעברה הקודמת נכשלה. המערכת מזהה ליד חוזר לפי מזהה המטא ולא שולחת הודעה שנייה.
+    if (forward) {
+      after(async () => {
+        const fwd = await forwardLead(intakeLead(fields, ref));
+        if (!fwd.ok) console.error(`${tag} duplicate, and NOT forwarded to Fly Management: ${fwd.error}`);
+      });
+    }
     return "duplicate";
   }
   if (sheet.body.log === false) console.error(`${tag} stored, but consent log row NOT written`);
 
-  const mail = await sendLeadEmail(fields, {
+  const emailOptions = {
     sourceLabel: META_SOURCE_LABEL,
     sourceText: ["מטא", fields.meta_platform, fields.meta_campaign].filter(Boolean).join(" / "),
     extraRows: [
@@ -69,9 +93,21 @@ async function handleLead(ref: LeadRef): Promise<Outcome> {
       ["מודעה", fields.meta_ad],
       ["פלטפורמה", fields.meta_platform],
       ["מזהה ליד במטא", fields.meta_lead_id],
-    ],
-  });
-  if (!mail.ok && !("skipped" in mail && mail.skipped)) console.warn(`${tag} stored, but notification email not sent`);
+    ] as [string, string][],
+  };
+
+  if (forward) {
+    // העברה למערכת Fly Management (היא שולחת את הוואטסאפ ללקוח), ואז המייל לצוות. כשל מסומן במייל.
+    after(async () => {
+      const fwd = await forwardLead(intakeLead(fields, ref));
+      if (!fwd.ok) console.error(`${tag} stored, but NOT forwarded to Fly Management: ${fwd.error}`);
+      const mail = await sendLeadEmail(fields, { ...emailOptions, notInSystem: !fwd.ok });
+      if (!mail.ok && !("skipped" in mail && mail.skipped)) console.warn(`${tag} stored, but notification email not sent`);
+    });
+  } else {
+    const mail = await sendLeadEmail(fields, emailOptions);
+    if (!mail.ok && !("skipped" in mail && mail.skipped)) console.warn(`${tag} stored, but notification email not sent`);
+  }
 
   console.info(`${tag} stored`);
   return "stored";
