@@ -35,6 +35,9 @@ export function GET(request: NextRequest) {
   return new Response("forbidden", { status: 403 });
 }
 
+// ההעברה למערכת והמייל רצים אחרי התשובה (after); עד 11 שניות להעברה ועוד עד 8 למייל.
+export const maxDuration = 60;
+
 type Outcome = "stored" | "duplicate" | "failed";
 
 /** הליד כפי שהוא עובר למערכת Fly Management: מקור meta_form, והמזהה הוא מזהה הליד של מטא. */
@@ -66,11 +69,18 @@ async function handleLead(ref: LeadRef): Promise<Outcome> {
   if (!fields.phone) console.warn(`${tag} lead has no phone — stored anyway`);
 
   const sheet = await postToSheet(sheetUrl, sheetSecret, fields);
+  const forward = flyManagementEnabled();
   if (!sheet.ok) {
     console.error(`${tag} not stored: ${sheet.error}`);
+    // המערכת היא גיבוי: מעבירים אליה בכל זאת. מטא תנסה שוב, והמערכת תזהה את הליד החוזר.
+    if (forward) {
+      after(async () => {
+        const fwd = await forwardLead(intakeLead(fields, ref));
+        if (!fwd.ok) console.error(`${tag} NOT stored and NOT forwarded to Fly Management: ${fwd.error}`);
+      });
+    }
     return "failed";
   }
-  const forward = flyManagementEnabled();
   if (sheet.body.duplicate === true) {
     console.info(`${tag} duplicate — already in sheet`);
     // ייתכן שההעברה הקודמת נכשלה. המערכת מזהה ליד חוזר לפי מזהה המטא ולא שולחת הודעה שנייה.

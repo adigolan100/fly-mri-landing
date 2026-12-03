@@ -47,14 +47,14 @@ describe("lead email after the refactor", () => {
 });
 
 describe("lead that did not reach Fly Management", () => {
-  const warn = "הליד לא נכנס למערכת Fly Management. יש להזין אותו ידנית במערכת ולשלוח לו וואטסאפ ידנית.";
+  const warn = "לא ברור שהליד נכנס למערכת Fly Management. קודם לחפש אותו במערכת לפי הטלפון. רק אם הוא לא שם: להזין אותו ידנית ולשלוח לו וואטסאפ.";
   it("the email body carries the warning, and only when asked", () => {
     expect(leadEmailHtml(site, { sourceLabel: SOURCE_LABEL, notInSystem: true })).toContain(warn);
-    expect(leadEmailHtml(site, { sourceLabel: SOURCE_LABEL })).not.toContain("לא נכנס למערכת");
+    expect(leadEmailHtml(site, { sourceLabel: SOURCE_LABEL })).not.toContain("Fly Management");
   });
   it("the subject starts with the warning", () => {
     expect(leadEmailSubject(site, { sourceLabel: SOURCE_LABEL, notInSystem: true })).toBe(
-      `⚠️ לא נכנס למערכת: ליד חדש ${SOURCE_LABEL}: ${site.name} · ${site.phone}`,
+      `⚠️ לבדוק במערכת: ליד חדש ${SOURCE_LABEL}: ${site.name} · ${site.phone}`,
     );
     expect(leadEmailSubject(site, { sourceLabel: SOURCE_LABEL })).toBe(`ליד חדש ${SOURCE_LABEL}: ${site.name} · ${site.phone}`);
   });

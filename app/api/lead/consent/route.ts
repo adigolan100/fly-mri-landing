@@ -20,6 +20,9 @@ const LEADS_SHEET_URL = process.env.LEADS_SHEET_URL ?? "";
 
 type Payload = { leadId?: unknown; token?: unknown; page?: unknown };
 
+// ההעברה למערכת (כולל המתנה של 12 שניות אם הליד עוד בדרך) והמייל רצים אחרי התשובה.
+export const maxDuration = 60;
+
 /** המקור של האתר הזה במערכת Fly Management. */
 const ORIGIN = "landing";
 
@@ -89,7 +92,8 @@ export async function POST(request: NextRequest) {
   // הסקריפט הישן (גרסה 1) מוסיף כל בקשה כשורת ליד חדשה ועונה ok — לא לסמוך על זה.
   // רק גרסה 2 ומעלה, שמחזירה את פרטי הליד שעודכן, נחשבת הצלחה.
   if (sheet.ok && !(Number(sheet.body.v) >= 2 && sheet.body.lead)) {
-    console.error("[lead/consent] Apps Script is not v2 — redeploy google-apps-script/Code.gs", sheet.body);
+    // בלי sheet.body.lead: בו שם, טלפון ומייל.
+    console.error("[lead/consent] Apps Script is not v2 — redeploy google-apps-script/Code.gs", { v: sheet.body.v, ok: sheet.body.ok });
     return Response.json({ ok: false, error: "backend_outdated" }, { status: 502 });
   }
   if (!sheet.ok) {

@@ -45,7 +45,8 @@ type Deps = {
 
 const TIMEOUT_MS = 5000;
 const RETRY_DELAY_MS = 1000;
-const NOT_FOUND_RETRY_DELAY_MS = 2000;
+// ארוך מהזמן המרבי של העברת ליד (5 + 1 + 5 שניות), כי לחיצה בחלון המגזין יכולה להקדים אותה.
+const NOT_FOUND_RETRY_DELAY_MS = 12_000;
 
 export function flyManagementEnabled(env: Env = process.env): boolean {
   return Boolean(env.FLY_MANAGEMENT_URL?.trim() && env.LEAD_INTAKE_SECRET);

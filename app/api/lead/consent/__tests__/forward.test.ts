@@ -101,6 +101,21 @@ describe("magazine popup consent with forwarding on", () => {
     expect(calls("api.resend.com")).toHaveLength(0);
   });
 
+  it("gives the function enough time for the forward and the email", async () => {
+    const mod = await load(true);
+    expect(mod.maxDuration).toBe(60);
+  });
+
+  it("an old sheet script reply is logged without the lead's name, phone or email", async () => {
+    sheetBody = { ok: true, v: 1, lead: { name: "דנה בדיונית", phone: "050-0000001", email: "dana@test.local" } };
+    const logged: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((...a: unknown[]) => void logged.push(JSON.stringify(a)));
+    const mod = await load(true);
+    expect((await click(mod)).status).toBe(502);
+    const all = logged.join("\n");
+    for (const pii of ["דנה", "050-0000001", "dana@test.local"]) expect(all).not.toContain(pii);
+  });
+
   it("nothing is forwarded when the sheet did not record the consent", async () => {
     sheetBody = { ok: false, error: "boom" };
     const mod = await load(true);

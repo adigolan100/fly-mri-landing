@@ -16,6 +16,9 @@ const SHEETS_SECRET = process.env.SHEETS_SECRET ?? "";
 // (מייל ההתראה עצמו: lib/leadEmail.ts, משותף עם טופס המטא.)
 const SOURCE_LABEL = "מדף הנחיתה";
 
+// ההעברה למערכת והמייל רצים אחרי התשובה (after); עד 11 שניות להעברה ועוד עד 8 למייל.
+export const maxDuration = 60;
+
 const PHONE_RE = /^0\d{1,2}-?\d{7}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -184,6 +187,31 @@ export async function POST(request: NextRequest) {
   };
 
   const sheet = await sendToSheet(sheetFields);
+  const forward = flyManagementEnabled();
+  const intakeLead = () =>
+    forwardLead({
+      origin: "landing",
+      externalId: leadId,
+      name,
+      phone,
+      email,
+      consent: marketingConsent,
+      consentVersion: marketingConsent ? CONSENT_VERSION : "",
+      campaign: utmCampaign || lastUtmCampaign,
+      leadAt: consentAt,
+    });
+
+  if (!sheet.ok && forward && !sheet.skipped) {
+    // הגיליון נכשל, אבל המערכת היא גיבוי: מעבירים אליה בכל זאת, ואז מייל שמסמן את שני המצבים.
+    console.error("[lead] not stored", sheet);
+    after(async () => {
+      const fwd = await intakeLead();
+      if (!fwd.ok) console.error("[lead] NOT stored and NOT forwarded to Fly Management", fwd);
+      const mail = await sendLeadEmail(sheetFields, { sourceLabel: SOURCE_LABEL, notStored: true, notInSystem: !fwd.ok });
+      if (!mail.ok) console.error("[lead] NOT stored and email failed too", mail);
+    });
+    return Response.json({ ok: false, error: "storage_failed" }, { status: 502 });
+  }
 
   if (!sheet.ok) {
     // הליד לא נשמר — מחזירים שגיאה אמיתית כדי שהטופס יציג הודעת כשל.
@@ -211,21 +239,11 @@ export async function POST(request: NextRequest) {
     });
   }
 
-  if (flyManagementEnabled()) {
+  if (forward) {
     // העברה למערכת Fly Management (היא שולחת את הוואטסאפ ללקוח), ואז המייל לצוות.
     // רץ אחרי התשובה, כך שהמערכת לא מעכבת את הטופס. כשל ההעברה מסומן במייל.
     after(async () => {
-      const fwd = await forwardLead({
-        origin: "landing",
-        externalId: leadId,
-        name,
-        phone,
-        email,
-        consent: marketingConsent,
-        consentVersion: marketingConsent ? CONSENT_VERSION : "",
-        campaign: utmCampaign || lastUtmCampaign,
-        leadAt: consentAt,
-      });
+      const fwd = await intakeLead();
       if (!fwd.ok) console.error("[lead] stored, but NOT forwarded to Fly Management", fwd);
       const mail = await sendLeadEmail(sheetFields, { sourceLabel: SOURCE_LABEL, notInSystem: !fwd.ok });
       if (!mail.ok) console.warn("[lead] stored, but notification email not sent", mail);

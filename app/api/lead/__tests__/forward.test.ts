@@ -108,7 +108,7 @@ describe("landing lead form with forwarding on", () => {
     expect(Number.isNaN(Date.parse(lead.leadAt))).toBe(false);
 
     const [mail] = calls("api.resend.com");
-    expect(JSON.parse(String(mail.init.body)).subject).not.toContain("לא נכנס למערכת");
+    expect(JSON.parse(String(mail.init.body)).subject).not.toContain("לבדוק במערכת");
     // הדף לא שולח וואטסאפ בעצמו.
     expect(calls("graph.facebook.com")).toHaveLength(0);
   });
@@ -129,16 +129,36 @@ describe("landing lead form with forwarding on", () => {
     await runAfter();
     const [mail] = calls("api.resend.com");
     const m = JSON.parse(String(mail.init.body));
-    expect(m.subject.startsWith("⚠️ לא נכנס למערכת:")).toBe(true);
-    expect(m.html).toContain("לשלוח לו וואטסאפ ידנית");
+    expect(m.subject.startsWith("⚠️ לבדוק במערכת:")).toBe(true);
+    expect(m.html).toContain("קודם לחפש אותו במערכת לפי הטלפון");
   });
 
-  it("does not forward a lead the sheet did not store", async () => {
+  it("a lead the sheet did not store still goes to the system; the email says both", async () => {
     sheetOk = false;
     const mod = await load({ ...BASE_ENV, ...FORWARD_ENV });
     expect((await submit(mod)).status).toBe(502);
     await runAfter();
-    expect(calls("manage.example.test")).toHaveLength(0);
+    expect(calls("manage.example.test")).toHaveLength(1);
+    const [mail] = calls("api.resend.com");
+    const subject = JSON.parse(String(mail.init.body)).subject as string;
+    expect(subject).toContain("לא נשמר בגיליון");
+    expect(subject).not.toContain("לבדוק במערכת");
+  });
+
+  it("sheet and system both failed: the email says both", async () => {
+    sheetOk = false;
+    intakeStatus = 401;
+    const mod = await load({ ...BASE_ENV, ...FORWARD_ENV });
+    await submit(mod);
+    await runAfter();
+    const subject = JSON.parse(String(calls("api.resend.com")[0].init.body)).subject as string;
+    expect(subject).toContain("לא נשמר בגיליון");
+    expect(subject).toContain("לבדוק במערכת");
+  });
+
+  it("gives the function enough time for the forward and the email", async () => {
+    const mod = await load({ ...BASE_ENV, ...FORWARD_ENV });
+    expect(mod.maxDuration).toBe(60);
   });
 });
 
@@ -149,6 +169,6 @@ describe("landing lead form with forwarding off (today's behaviour)", () => {
     await runAfter();
     expect(calls("manage.example.test")).toHaveLength(0);
     const [mail] = calls("api.resend.com");
-    expect(JSON.parse(String(mail.init.body)).subject).not.toContain("לא נכנס למערכת");
+    expect(JSON.parse(String(mail.init.body)).subject).not.toContain("לבדוק במערכת");
   });
 });

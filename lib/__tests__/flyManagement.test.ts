@@ -137,6 +137,13 @@ describe("forwardConsent", () => {
     expect(f.calls).toHaveLength(2);
   });
 
+  it("waits longer than a lead forward can take before retrying a 404", async () => {
+    const f = fakeFetch(404, 200);
+    const waits: number[] = [];
+    await forwardConsent(consent, deps(f, { sleep: async (ms: number) => void waits.push(ms) }));
+    expect(waits).toEqual([12_000]);
+  });
+
   it("reports not_found when the lead never arrived", async () => {
     const f = fakeFetch(404, 404);
     expect(await forwardConsent(consent, deps(f))).toEqual({ ok: false, status: 404, error: "http_404" });

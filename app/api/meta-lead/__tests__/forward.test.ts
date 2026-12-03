@@ -113,7 +113,7 @@ describe("Meta form lead with forwarding on", () => {
       leadAt: "2026-11-30T10:15:00.000Z",
     });
     const [mail] = calls("api.resend.com");
-    expect(JSON.parse(String(mail.init.body)).subject).not.toContain("לא נכנס למערכת");
+    expect(JSON.parse(String(mail.init.body)).subject).not.toContain("לבדוק במערכת");
   });
 
   it("marks the team email when forwarding failed", async () => {
@@ -122,7 +122,7 @@ describe("Meta form lead with forwarding on", () => {
     expect((await mod.POST(webhook() as never)).status).toBe(200);
     await runAfter();
     const [mail] = calls("api.resend.com");
-    expect(JSON.parse(String(mail.init.body)).subject.startsWith("⚠️ לא נכנס למערכת:")).toBe(true);
+    expect(JSON.parse(String(mail.init.body)).subject.startsWith("⚠️ לבדוק במערכת:")).toBe(true);
   });
 
   it("a lead the sheet already had is forwarded again (the system ignores a repeat), with no second email", async () => {
@@ -134,12 +134,17 @@ describe("Meta form lead with forwarding on", () => {
     expect(calls("api.resend.com")).toHaveLength(0);
   });
 
-  it("a lead the sheet did not store is not forwarded, and Meta is asked to retry", async () => {
+  it("a lead the sheet did not store still goes to the system, and Meta is asked to retry", async () => {
     sheetBody = { ok: false, error: "boom" };
     const mod = await load(true);
     expect((await mod.POST(webhook() as never)).status).toBe(500);
     await runAfter();
-    expect(calls("manage.example.test")).toHaveLength(0);
+    expect(calls("manage.example.test")).toHaveLength(1);
+  });
+
+  it("gives the function enough time for the forward and the email", async () => {
+    const mod = await load(true);
+    expect(mod.maxDuration).toBe(60);
   });
 });
 
