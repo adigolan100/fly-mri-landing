@@ -1,5 +1,6 @@
-import type { NextRequest } from "next/server";
+import { after, type NextRequest } from "next/server";
 import { CONSENT_CHANNELS, CONSENT_SOURCE, POPUP_CONSENT_VERSION } from "@/lib/consent";
+import { flyManagementEnabled, forwardConsent } from "@/lib/flyManagement";
 import { consentRows, esc, postToSheet, rowsHtml, utcStamp, verifyLeadToken } from "@/lib/leadBackend";
 
 // ── רישום הסכמה לדיוור מחלון המגזין ──
@@ -19,11 +20,20 @@ const LEADS_SHEET_URL = process.env.LEADS_SHEET_URL ?? "";
 
 type Payload = { leadId?: unknown; token?: unknown; page?: unknown };
 
-async function sendConsentEmail(f: Record<string, string>) {
+// ההעברה למערכת (כולל המתנה של 12 שניות אם הליד עוד בדרך) והמייל רצים אחרי התשובה.
+export const maxDuration = 60;
+
+/** המקור של האתר הזה במערכת Fly Management. */
+const ORIGIN = "landing";
+
+async function sendConsentEmail(f: Record<string, string>, notInSystem = false) {
   if (!RESEND_API_KEY) return { ok: false, skipped: true };
   const html =
     `<div dir="rtl" style="font-family:Arial,sans-serif;font-size:15px">` +
     `<h2 style="margin:0 0 12px">עדכון: ${esc(f.name || "ליד")} אישר/ה קבלת עדכונים</h2>` +
+    (notInSystem
+      ? `<p style="margin:0 0 12px;color:#B3261E;font-weight:bold">⚠️ ההסכמה לא נרשמה במערכת Fly Management. יש לסמן אותה ידנית בתיק.</p>`
+      : "") +
     rowsHtml([
       ["שם", esc(f.name || "—")],
       ["טלפון", esc(f.phone || "—")],
@@ -41,7 +51,7 @@ async function sendConsentEmail(f: Record<string, string>) {
       body: JSON.stringify({
         from: LEAD_NOTIFY_FROM,
         to: LEAD_NOTIFY_TO,
-        subject: `עדכון: ${f.name || "ליד"} אישר/ה קבלת עדכונים`,
+        subject: `${notInSystem ? "⚠️ לא נרשמה במערכת: " : ""}עדכון: ${f.name || "ליד"} אישר/ה קבלת עדכונים`,
         html,
       }),
       signal: AbortSignal.timeout(8000),
@@ -82,7 +92,8 @@ export async function POST(request: NextRequest) {
   // הסקריפט הישן (גרסה 1) מוסיף כל בקשה כשורת ליד חדשה ועונה ok — לא לסמוך על זה.
   // רק גרסה 2 ומעלה, שמחזירה את פרטי הליד שעודכן, נחשבת הצלחה.
   if (sheet.ok && !(Number(sheet.body.v) >= 2 && sheet.body.lead)) {
-    console.error("[lead/consent] Apps Script is not v2 — redeploy google-apps-script/Code.gs", sheet.body);
+    // בלי sheet.body.lead: בו שם, טלפון ומייל.
+    console.error("[lead/consent] Apps Script is not v2 — redeploy google-apps-script/Code.gs", { v: sheet.body.v, ok: sheet.body.ok });
     return Response.json({ ok: false, error: "backend_outdated" }, { status: 502 });
   }
   if (!sheet.ok) {
@@ -91,18 +102,25 @@ export async function POST(request: NextRequest) {
   }
 
   // כבר אישר קודם (לחיצה כפולה / ניסיון חוזר) — לא שולחים מייל שוב.
-  if (!sheet.body.already) {
-    const lead = (sheet.body.lead ?? {}) as Record<string, unknown>;
-    const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : String(v));
-    const mail = await sendConsentEmail({
-      ...fields,
-      name: str(lead.name),
-      phone: str(lead.phone),
-      email: str(lead.email),
-    });
+  const already = Boolean(sheet.body.already);
+  const lead = (sheet.body.lead ?? {}) as Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : String(v));
+  const mailFields = { ...fields, name: str(lead.name), phone: str(lead.phone), email: str(lead.email) };
+  const mailed = (mail: { ok: boolean }) => {
     if (!mail.ok && !("skipped" in mail && mail.skipped)) {
       console.warn("[lead/consent] stored, but update email not sent", mail);
     }
+  };
+
+  if (flyManagementEnabled()) {
+    // ההסכמה עוברת גם למערכת Fly Management (גם בלחיצה חוזרת; המערכת מתעלמת מכפילות), ואז המייל.
+    after(async () => {
+      const fwd = await forwardConsent({ origin: ORIGIN, externalId: leadId, consentVersion: POPUP_CONSENT_VERSION });
+      if (!fwd.ok) console.error("[lead/consent] stored, but NOT forwarded to Fly Management", fwd);
+      if (!already) mailed(await sendConsentEmail(mailFields, !fwd.ok));
+    });
+  } else if (!already) {
+    mailed(await sendConsentEmail(mailFields));
   }
 
   return Response.json({ ok: true });

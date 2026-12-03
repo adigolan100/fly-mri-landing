@@ -17,6 +17,8 @@ export type LeadEmailOptions = {
   sourceLabel: string;
   /** הליד לא נשמר בגיליון: המייל מסומן באזהרה. */
   notStored?: boolean;
+  /** ההעברה למערכת Fly Management לא אושרה (ייתכן שבכל זאת נקלטה): המייל מבקש לבדוק במערכת. */
+  notInSystem?: boolean;
   /** טקסט לשורת "מקור" במקום ה-UTM (ערך גולמי, יעבור escape). */
   sourceText?: string;
   /** שורות נוספות בסוף הטבלה (ערכים גולמיים, יעברו escape). */
@@ -50,6 +52,9 @@ export function leadEmailHtml(f: Record<string, string>, o: LeadEmailOptions): s
     (o.notStored
       ? `<p style="margin:0 0 12px;color:#B3261E;font-weight:bold">⚠️ הליד לא נשמר בגיליון (תקלה בגוגל). יש להעתיק אותו ידנית.</p>`
       : "") +
+    (o.notInSystem
+      ? `<p style="margin:0 0 12px;color:#B3261E;font-weight:bold">⚠️ לא ברור שהליד נכנס למערכת Fly Management. קודם לחפש אותו במערכת לפי הטלפון. רק אם הוא לא שם: להזין אותו ידנית ולשלוח לו וואטסאפ.</p>`
+      : "") +
     `<table style="border-collapse:collapse">` +
     rows
       .map(
@@ -64,6 +69,14 @@ export function leadEmailHtml(f: Record<string, string>, o: LeadEmailOptions): s
   );
 }
 
+export function leadEmailSubject(f: Record<string, string>, o: LeadEmailOptions): string {
+  return (
+    (o.notStored ? "⚠️ לא נשמר בגיליון — " : "") +
+    (o.notInSystem ? "⚠️ לבדוק במערכת: " : "") +
+    `ליד חדש ${o.sourceLabel}: ${f.name}${f.phone ? ` · ${f.phone}` : ""}`
+  );
+}
+
 export async function sendLeadEmail(f: Record<string, string>, o: LeadEmailOptions) {
   if (!RESEND_API_KEY) return { ok: false, skipped: true };
   try {
@@ -74,7 +87,7 @@ export async function sendLeadEmail(f: Record<string, string>, o: LeadEmailOptio
         from: LEAD_NOTIFY_FROM,
         to: LEAD_NOTIFY_TO,
         reply_to: f.email || undefined,
-        subject: `${o.notStored ? "⚠️ לא נשמר בגיליון — " : ""}ליד חדש ${o.sourceLabel}: ${f.name}${f.phone ? ` · ${f.phone}` : ""}`,
+        subject: leadEmailSubject(f, o),
         html: leadEmailHtml(f, o),
       }),
       signal: AbortSignal.timeout(8000),
