@@ -51,6 +51,16 @@ describe("/api/lead unchanged", () => {
     expect(mail.subject).toBe("ליד חדש מדף הנחיתה: דנה כהן · 050-1234567");
     expect(mail.html).toContain("google");
   });
+  it("an international or spaced Israeli number is accepted and stored as 05XXXXXXXX", async () => {
+    const res = await POST(req({ ...lead, phone: "+972 52 694 6943" }));
+    expect(res.status).toBe(200);
+    expect(calls.some((c) => c.body.includes("0526946943"))).toBe(true);
+    expect(calls.some((c) => c.body.includes("+972 52"))).toBe(false);
+  });
+  it("a foreign number is still refused", async () => {
+    const res = await POST(req({ ...lead, phone: "+44 7700 900123" }));
+    expect(res.status).toBe(400);
+  });
   it("validation errors → 400", async () => {
     const res = await POST(req({ name: "", phone: "1", email: "x" }));
     expect(res.status).toBe(400);

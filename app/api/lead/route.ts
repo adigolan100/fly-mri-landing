@@ -5,6 +5,7 @@ import { signLeadId, utcStamp } from "@/lib/leadBackend";
 import { flyManagementEnabled, forwardLead } from "@/lib/flyManagement";
 import { sendLeadEmail } from "@/lib/leadEmail";
 import { metaCapiEnabled, sendMetaLead, validEventId } from "@/lib/metaCapi";
+import { normalizeFormPhone, PHONE_RE } from "@/lib/formPhone";
 
 // ── יעד הלידים: Google Sheet בדרייב של FLY + מייל התראה, דרך Apps Script Web App ──
 // הקוד של הסקריפט: google-apps-script/Code.gs. כתובת ה-/exec של הפריסה (הרשאה: Anyone).
@@ -19,7 +20,6 @@ const SOURCE_LABEL = "מדף הנחיתה";
 // ההעברה למערכת והמייל רצים אחרי התשובה (after); עד 11 שניות להעברה ועוד עד 8 למייל.
 export const maxDuration = 60;
 
-const PHONE_RE = /^0\d{1,2}-?\d{7}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 // הגבלת קצב בסיסית (best-effort; בסביבת serverless זה per-instance).
@@ -102,7 +102,7 @@ export async function POST(request: NextRequest) {
   }
 
   const name = String(data.name ?? "").trim().slice(0, 200);
-  const phone = String(data.phone ?? "").trim().slice(0, 40);
+  const phone = normalizeFormPhone(String(data.phone ?? "").slice(0, 40));
   const email = String(data.email ?? "").trim().slice(0, 320);
   const preferredTime = (PREFERRED_TIMES as readonly string[]).includes(String(data.preferredTime ?? ""))
     ? String(data.preferredTime)

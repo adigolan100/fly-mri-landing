@@ -14,8 +14,7 @@ import {
 import { getAttribution, newEventId, trackLead } from "@/lib/tracking";
 import { readConsent } from "@/lib/cookieConsent";
 import { Chapter, Container, FocusCircle, Reveal } from "../ui";
-
-const PHONE_RE = /^0\d{1,2}-?\d{7}$/;
+import { normalizeFormPhone, PHONE_RE } from "@/lib/formPhone";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -141,7 +140,7 @@ export default function CTAForm({ flow = false }: { flow?: boolean } = {}) {
     const next: FieldErrors = {};
     if (!name.trim()) next.name = "נא למלא שם מלא";
     if (!phone.trim()) next.phone = "נא למלא מספר טלפון";
-    else if (!PHONE_RE.test(phone.trim())) next.phone = "מספר הטלפון לא תקין";
+    else if (!PHONE_RE.test(normalizeFormPhone(phone))) next.phone = "מספר הטלפון לא תקין";
     if (!email.trim()) next.email = "נא למלא כתובת אימייל";
     else if (!EMAIL_RE.test(email.trim())) next.email = "כתובת האימייל לא תקינה";
     return next;
@@ -168,7 +167,7 @@ export default function CTAForm({ flow = false }: { flow?: boolean } = {}) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: name.trim(),
-          phone: phone.trim(),
+          phone: normalizeFormPhone(phone),
           email: email.trim(),
           preferredTime,
           marketingConsent: marketing === true,
