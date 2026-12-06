@@ -17,7 +17,10 @@ export default function Hero() {
           src="/images/hero-life.png"
           alt=""
           fill
-          priority
+          // LCP element: eager + high priority. (Next 16 deprecated `priority`;
+          // without fetchPriority the image can start at Low behind the JS chunks.)
+          loading="eager"
+          fetchPriority="high"
           sizes="100vw"
           className="object-cover object-[30%_18%] sm:object-[center_30%]"
         />

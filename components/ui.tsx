@@ -354,7 +354,18 @@ export function CTAButton({
   );
 }
 
-export function Logo({ variant = "dark", className = "" }: { variant?: "dark" | "white"; className?: string }) {
+export function Logo({
+  variant = "dark",
+  className = "",
+  preload = true,
+}: {
+  variant?: "dark" | "white";
+  className?: string;
+  /** Next 16 renamed `priority` to `preload`. Off for below-the-fold logos. */
+  preload?: boolean;
+}) {
   const src = variant === "dark" ? "/logo/fly-mri-logo-dark.png" : "/logo/fly-mri-logo-white.png";
-  return <Image src={src} alt="Fly MRI" width={220} height={72} className={className} priority />;
+  // Rendered at most ~98px wide (h-8); `sizes` keeps the browser from fetching
+  // the 640w file for it (384w still covers 3x screens).
+  return <Image src={src} alt="Fly MRI" width={220} height={72} sizes="120px" className={className} preload={preload} />;
 }

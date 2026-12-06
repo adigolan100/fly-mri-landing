@@ -103,6 +103,12 @@ export default function CTAForm({ flow = false }: { flow?: boolean } = {}) {
     if (submitError) errorRef.current?.focus();
   }, [submitError]);
 
+  // דגל "ליד נשלח" (מסתיר את כפתור הסרגל העליון) חי רק כל עוד הטופס על המסך —
+  // מעבר לדף אחר מחזיר את הכפתור.
+  useEffect(() => () => {
+    delete document.documentElement.dataset.leadSent;
+  }, []);
+
   // אחרי שליחה הטופס נעלם והפרק מתקצר — מביאים את הודעת התודה למרכז המסך.
   useEffect(() => {
     const el = successRef.current;
@@ -188,6 +194,8 @@ export default function CTAForm({ flow = false }: { flow?: boolean } = {}) {
       if (res.ok && body.ok) {
         trackLead({ eventId: metaEventId }); // אירוע המרה — רק אחרי שהשרת אישר שהליד נשמר
         setSubmitted(true);
+        // מסתיר את כפתור "השאירו פרטים" בסרגל העליון במסך התודה (globals.css).
+        document.documentElement.dataset.leadSent = "1";
         // חלון המגזין: רק אחרי שהבקשה נשמרה, ורק אם התיבה לא סומנה.
         if (!marketing && body.leadId && body.consentToken) {
           setTicket({ leadId: body.leadId, token: body.consentToken });

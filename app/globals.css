@@ -232,3 +232,9 @@ dialog:not([open]){display:none}
 .loops-done::after {
   animation-play-state: paused !important;
 }
+
+/* A lead was just sent: the "leave details" CTA in the header is pointless on
+   the thank-you screen. CTAForm sets the flag; it clears on unmount/reload. */
+html[data-lead-sent] [data-lead-cta] {
+  display: none !important;
+}

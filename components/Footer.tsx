@@ -14,7 +14,7 @@ export default function Footer() {
   return (
     <footer className="bg-bg py-10 border-t border-black/5">
       <div className="mx-auto max-w-3xl px-6 text-center">
-        <Logo variant="dark" className="h-7 w-auto mx-auto mb-4 opacity-80" />
+        <Logo variant="dark" preload={false} className="h-7 w-auto mx-auto mb-4 opacity-80" />
         {/* "דיסקליימר ונוסחי טופס" v2 סעיף 1.1 — מילה במילה, בטקסט קריא. */}
         <p className="text-sm text-text leading-relaxed">{DISCLAIMER_FOOTER}</p>
 

@@ -13,7 +13,9 @@ export default function Header() {
           <Logo variant="white" className="h-8 w-auto" />
         </Link>
         <div className="hidden sm:block">
+          {/* data-lead-cta: hidden on the thank-you screen (see CTAForm + globals.css). */}
           <Link
+            data-lead-cta
             href="/#consult"
             className="text-sm font-semibold rounded-full px-5 py-2.5"
             style={{ background: "var(--cta)", color: "var(--text)" }}
