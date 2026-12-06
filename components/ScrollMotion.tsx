@@ -345,6 +345,16 @@ export default function ScrollMotion() {
     };
     observeAll();
     const mo = new MutationObserver(() => {
+      // Navigating to a page with another layout (e.g. the legal pages) replaces
+      // <main> itself. This observer then watches a detached element, and
+      // measure/rebuild below keep re-triggering it in an endless microtask
+      // chain — React never gets to run this effect's cleanup and the tab
+      // freezes (seen when leaving from the bottom of a page). The new page's
+      // effect takes over, so just stop here.
+      if (!main.isConnected) {
+        mo.disconnect();
+        return;
+      }
       resetPanels();
       measure();
       observeAll();
